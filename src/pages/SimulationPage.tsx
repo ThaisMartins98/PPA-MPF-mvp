@@ -4,12 +4,15 @@ import { FloraAlert } from '../components/dsgb/FloraAlert'
 import { FloraButton } from '../components/dsgb/FloraButton'
 import { FloraCheckbox } from '../components/dsgb/FloraCheckbox'
 import { FloraSectionHead } from '../components/dsgb/FloraSectionHead'
+import { FloraTag } from '../components/dsgb/FloraTag'
 import { getSku, type Sku } from '../data/mock'
 import { usePortfolioFilters } from '../context/FilterContext'
 import { useConfirmedActions } from '../context/ConfirmedActionsContext'
 import {
   aggregateImpacts,
   aggregatePromo,
+  simulateExitScenarios,
+  type ExitScenarioId,
   type PromoDiscount,
 } from '../data/deactivationImpact'
 import { SkuThumb } from '../components/SkuThumb'
@@ -47,6 +50,7 @@ export function SimulationPage() {
   }, [state.skuIds, confirmed, filteredSkus])
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set(seedIds))
+  const [scenarioId, setScenarioId] = useState<ExitScenarioId | null>(null)
   /** MVP: promo/desconto é nice-to-have — impacto só sem promoção. */
   const promoPct: PromoDiscount = 0
 
@@ -98,6 +102,10 @@ export function SimulationPage() {
       ),
     )
   }
+
+  const scenarioSim = useMemo(() => simulateExitScenarios(selectedSkus), [selectedSkus])
+  const activeScenario =
+    scenarioSim.rows.find((r) => r.id === scenarioId) ?? scenarioSim.best
 
   const basketRows = pool.slice(0, 40)
   const allShownOn = basketRows.length > 0 && basketRows.every((s) => selectedIds.has(s.id))
@@ -192,6 +200,103 @@ export function SimulationPage() {
             phase-out a partir da data mais cedo sugerida
             {earliestExit ? ` (${earliestExit})` : ''}.
           </p>
+        )}
+      </section>
+
+      <section className="gport-card" aria-label="Simulador de cenários fixos">
+        <FloraSectionHead
+          as="h3"
+          title="Simulador de cenários fixos (na jornada)"
+          description={`Pergunta-guia: o que produzir ou comprar no phase-out?${
+            scenarioSim.firstExit ? ` · 1ª saída sugerida ${scenarioSim.firstExit}` : ''
+          }`}
+        />
+        {totals.count === 0 || !activeScenario ? (
+          <FloraAlert tone="info" title="Nenhum SKU selecionado">
+            Inclua SKUs no basket abaixo para comparar os cenários C0 a C4.
+          </FloraAlert>
+        ) : (
+          <>
+            <div className="sim-scenario-cards" role="group" aria-label="Cenário de phase-out">
+              {scenarioSim.rows.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  className={`sim-scenario-card${r.id === activeScenario.id ? ' is-active' : ''}`}
+                  aria-pressed={r.id === activeScenario.id}
+                  onClick={() => setScenarioId(r.id)}
+                >
+                  <span className="sim-scenario-id">{r.id}</span>
+                  <strong>{r.name}</strong>
+                  <span className="muted tiny">{r.hint}</span>
+                </button>
+              ))}
+            </div>
+
+            <FloraAlert
+              tone="info"
+              title={`Cenário ${activeScenario.id} · ${activeScenario.name}`}
+            >
+              Para {totals.count} SKU(s), o protótipo estima{' '}
+              <strong>{activeScenario.volume.toLocaleString('pt-BR')}</strong> de volume a produzir,{' '}
+              <strong>{formatMm(activeScenario.sobraPaMm)}</strong> de sobra de PA,{' '}
+              <strong>{formatMm(activeScenario.rupturaMm)}</strong> de ruptura e{' '}
+              <strong>{formatMm(activeScenario.compraInsumosMm)}</strong> de compra de insumos —
+              perda operacional aproximada{' '}
+              <strong>{formatMm(activeScenario.perdaOperacionalMm)}</strong>. Use a comparação
+              abaixo antes de confirmar a desativação.
+            </FloraAlert>
+
+            <div className="flora-table-wrap">
+              <table className="flora-table sim-scenario-table">
+                <thead>
+                  <tr>
+                    <th>Cenário</th>
+                    <th className="col-num">Volume a produzir</th>
+                    <th className="col-num">Sobra PA</th>
+                    <th className="col-num">Ruptura</th>
+                    <th className="col-num">Compra insumos</th>
+                    <th className="col-num">Perda operacional</th>
+                    <th>1ª saída</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {scenarioSim.rows.map((r) => (
+                    <tr
+                      key={r.id}
+                      className={r.id === activeScenario.id ? 'is-selected' : undefined}
+                      onClick={() => setScenarioId(r.id)}
+                    >
+                      <td>
+                        <strong>
+                          {r.id} · {r.name}
+                        </strong>
+                        <span className="muted tiny" style={{ display: 'block' }}>
+                          {r.hint}
+                        </span>
+                      </td>
+                      <td className="col-num">{r.volume.toLocaleString('pt-BR')}</td>
+                      <td className="col-num">{formatMm(r.sobraPaMm)}</td>
+                      <td className="col-num">{formatMm(r.rupturaMm)}</td>
+                      <td className="col-num">{formatMm(r.compraInsumosMm)}</td>
+                      <td className="col-num">
+                        <strong>{formatMm(r.perdaOperacionalMm)}</strong>
+                        {r.id === scenarioSim.best?.id ? (
+                          <span style={{ display: 'block', marginTop: 4 }}>
+                            <FloraTag tone="positive">Menor perda</FloraTag>
+                          </span>
+                        ) : null}
+                      </td>
+                      <td>{r.firstExit ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="muted tiny" style={{ marginTop: '0.65rem' }}>
+              Estimativa do protótipo (mock), calculada sobre os SKUs do basket — não vem do MPP.
+            </p>
+          </>
         )}
       </section>
 

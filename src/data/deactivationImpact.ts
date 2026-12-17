@@ -213,6 +213,78 @@ export function aggregatePromo(skus: Sku[], discountPct: PromoDiscount) {
   }
 }
 
+/**
+ * Simulador de cenários fixos (phase-out): o que produzir ou comprar até a saída.
+ * Modelo de protótipo — os fatores abaixo são heurísticas sobre o impacto-base de cada SKU,
+ * não números do MPP. Cada cenário muda cobertura de produção, sobra de PA, ruptura e compra de insumos.
+ */
+export type ExitScenarioId = 'C0' | 'C1' | 'C2' | 'C3' | 'C4'
+
+export const EXIT_SCENARIOS: {
+  id: ExitScenarioId
+  name: string
+  hint: string
+  /** Parcela do volume de referência que será produzida. */
+  coverage: number
+  /** Multiplicadores sobre sobra de PA, ruptura e compra de insumos do impacto-base. */
+  sobra: number
+  ruptura: number
+  compra: number
+}[] = [
+  { id: 'C0', name: 'Sem Produção', hint: 'Zera fábrica e mapeia sobra', coverage: 0, sobra: 2.2, ruptura: 1.6, compra: 0 },
+  { id: 'C1', name: 'Ordens Fixadas (IBP)', hint: 'Plano curto comprometido', coverage: 0.55, sobra: 1.2, ruptura: 0.6, compra: 0.3 },
+  { id: 'C2', name: 'Data-Alvo', hint: 'Compra insumos para atender PV', coverage: 0.9, sobra: 0.8, ruptura: 0.05, compra: 1.8 },
+  { id: 'C3', name: 'Limitante Insumos', hint: 'Máximo sem novas compras', coverage: 0.4, sobra: 0.8, ruptura: 1, compra: 0 },
+  { id: 'C4', name: 'Menor Perda', hint: 'Equilíbrio de mínima perda', coverage: 0.65, sobra: 0.6, ruptura: 0.3, compra: 0.8 },
+]
+
+export type ExitScenarioRow = {
+  id: ExitScenarioId
+  name: string
+  hint: string
+  volume: number
+  sobraPaMm: number
+  rupturaMm: number
+  compraInsumosMm: number
+  perdaOperacionalMm: number
+  firstExit: string | null
+}
+
+export function simulateExitScenarios(skus: Sku[]) {
+  const impacts = skus.map((s) => ({ sku: s, base: buildDeactivationImpact(s) }))
+  const firstExit = impacts.length
+    ? impacts.map((i) => i.base.recommendedExitDate).sort()[0]!
+    : null
+  const rows: ExitScenarioRow[] = EXIT_SCENARIOS.map((sc) => {
+    let volume = 0
+    let sobra = 0
+    let ruptura = 0
+    let compra = 0
+    for (const { sku, base } of impacts) {
+      const runoutGmv = sku.gmv * (Math.min(base.stockReachDays, 180) / 365)
+      volume += sc.coverage * sku.gmv * 150
+      sobra += base.discardPaMm * sc.sobra
+      ruptura += runoutGmv * 0.35 * sc.ruptura
+      compra += base.discardInputMm * sc.compra
+    }
+    return {
+      id: sc.id,
+      name: sc.name,
+      hint: sc.hint,
+      volume: Math.round(volume),
+      sobraPaMm: round3(sobra),
+      rupturaMm: round3(ruptura),
+      compraInsumosMm: round3(compra),
+      perdaOperacionalMm: round3(0.6 * sobra + 0.45 * ruptura + 0.35 * compra),
+      firstExit,
+    }
+  })
+  const best = rows.length
+    ? rows.reduce((a, b) => (b.perdaOperacionalMm < a.perdaOperacionalMm ? b : a))
+    : null
+  return { rows, best, firstExit }
+}
+
 /** Posição 0–100 na curva de ciclo (esquerda = início, direita = fim de vida). */
 export function lifecycleCurvePosition(sku: Sku): number {
   const order: LifecycleStage[] = [
